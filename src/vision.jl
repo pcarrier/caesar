@@ -105,8 +105,11 @@ end
 # *key* from every patch. A good match gives the other patch’s information
 # more weight in the result. This is attention applied to a picture.
 #
-# The loop handles up to 128 queries at once to keep the table of scores
-# small. Each query still gets to compare with the entire grid.
+# The whole picture is available from the start. The wheel patch can use
+# the handlebars even if their patch comes later in the grid. The code
+# handles up to 128 queries at once to keep the score table small. Each
+# query still compares with every patch, using the same weighted sum as
+# the [worked text example](#src-text-jl-one-attention-head-by-hand).
 function vision_attention(m, p, x, angles, c)
     heads, n = c["num_heads"], size(x, 2)
     d = size(x, 1) ÷ heads

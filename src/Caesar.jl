@@ -18,9 +18,10 @@
 # setting picks it. Now the sentence ends in “Paris”, and the decoder uses
 # that new token to predict what follows. That loop is how Caesar writes.
 #
-# Start with `generate` below. To see how the scores are calculated, follow
-# the [decoder](#src-text-jl). To see what Qwen actually receives when you
-# send a chat message or attach a photo, follow the [prompt builder](#src-prompt-jl).
+# Start with `generate` below. To see how one word changes what another
+# word means, read [Inside a transformer](#src-text-jl-inside-a-transformer).
+# To see what Qwen receives when you send a chat message or attach a
+# photo, follow the [prompt builder](#src-prompt-jl).
 module Caesar
 
 using BFloat16s, DataStructures, JSON, LinearAlgebra, Mmap, Printf, Random, Unicode

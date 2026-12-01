@@ -8,13 +8,45 @@
 
 const LM = "model.language_model."
 
+# ## Inside a transformer
+#
+# Think about the word “bank” in “river bank” and “savings bank”. The token
+# for “ bank” starts with the same embedding in both. For the model to use
+# it differently, something from the first word has to reach the second.
+# In a transformer, *self-attention* gives each token a way to gather
+# information from other tokens in the same sequence.
+#
+# Each token’s numbers go through three learned calculations. One produces
+# a *query* (what would help me here?), another a *key* (what might someone
+# look for here?), and the third a *value* (what information can I pass
+# along?). The query at “bank” gets compared with each available key. A
+# stronger match gives that token’s value a larger share in the updated
+# numbers for “bank”. Training sets the weights used to make queries, keys
+# and values. The words in this particular phrase determine the shares.
+# [Work through one head with numbers.](#src-text-jl-one-attention-head-by-hand)
+#
+# Attention is one part of a transformer layer. After sharing information
+# across tokens, a small *feed-forward network* updates each token on its
+# own. It can now respond to the combination of “river” and “bank”. The
+# next layer starts with those updated numbers. Stacking layers lets later
+# tokens draw on connections that earlier layers have already made.
+#
+# Qwen uses this full attention operation in six of its 24 text layers.
+# The other eighteen gather context through the memory table described
+# below. Its [vision encoder](#src-vision-jl-looking-across-the-frame)
+# uses full attention in every layer. The original transformer diagram
+# shows how attention and feed-forward layers fit together. [Attention Is All You Need, figure 1](https://arxiv.org/html/1706.03762v7#S3)
+
 # ## From embeddings to logits
 #
 # Follow `x` through `forward!`. At the start, each column is the embedding
 # for one token. In each layer, `mix!` adds information from the tokens read
-# so far. Then the three `mlp` multiplications calculate a second update for
-# each column on its own. The `.+=` lines add both updates to what the token
-# already carries.
+# so far. The lines with `mlp` are the feed-forward network. They expand
+# each token into more numbers, use a learned gate to control which signals
+# pass, then bring it back to its original width. Before each part,
+# `rmsnorm` rescales its input to keep the numbers in a manageable range.
+# Each `.+=` adds an update to the numbers already there. This path for
+# carrying earlier information forward is called a *residual connection*.
 #
 # In Julia, a name ending in `!` usually means the function changes
 # something you pass in. Here `forward!` updates the decoder’s memory, so
@@ -161,13 +193,9 @@ end
 
 # ## Full attention and three-dimensional positions
 #
-# Imagine finishing “The capital of France is”. At the last token, an
-# attention head can give “France” more weight than “The”. It does this by
-# comparing the current *query* with the *key* stored for each token up to
-# this one. Those scores decide how much of each token’s *value* to include
-# in the result. Several heads can pick up different clues.
-#
-# Position matters too. Text tokens sit on a line, so Qwen repeats the same
+# The same words in a different order can mean something different. A
+# query and key that only described the words would miss that clue.
+# Text tokens sit on a line, so Qwen repeats the same
 # position number three times. An image uses separate row and column numbers.
 # `text_angles` turns these positions into angles. Rotating parts of the
 # queries and keys lets their comparison depend on how far apart they are.
@@ -183,6 +211,35 @@ function text_angles(c, positions)
     return freq .* positions[axes_for_freq, :]
 end
 
+# ## One attention head by hand
+#
+# At “bank” in “river bank”, both tokens are available to look at. Suppose
+# a tiny head gives “bank” a query of 1. Give “river” and “bank” keys of
+# 1 and 0, and values of 6 and 2. These are made-up numbers so we can do
+# the same calculation as the loop below in four lines of Julia.
+#
+# ```julia
+# scores = 1 .* [1, 0]                    # query times each key
+# weights = exp.(scores)
+# shares = weights ./ sum(weights)        # about [0.73, 0.27]
+# sum(shares .* [6, 2])                   # about 4.92
+# ```
+#
+# Turning scores into positive shares that add to one is called *softmax*.
+# “River” supplies about 73% of this head’s mixture, so the result is
+# closer to its value of 6. If both keys matched equally well, each would
+# supply half and the result would be 4.
+#
+# A real Qwen head compares lists of 256 numbers. It multiplies matching
+# entries, adds the products (a *dot product*), and divides by √256 so the
+# scores stay on a useful scale. Eight query heads do this in parallel and
+# can learn different ways to match. They share two sets of keys and values
+# to save space. The final `o_proj` mixes the heads’ outputs together.
+#
+# The `prefix` in the loop is the *causal mask*. At “river” only the first
+# token is visible. At “bank” both are. This rule also holds while reading
+# a whole prompt in one call. When the next token arrives, its query can
+# reuse the keys and values already saved in `mem`.
 function mix!(mem::KVMemory, m, p, x, angles, seen, c)
     p *= "self_attn."
     d, heads, nk = c["head_dim"], c["num_attention_heads"], c["num_key_value_heads"]
