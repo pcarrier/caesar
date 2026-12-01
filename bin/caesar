@@ -1,8 +1,10 @@
 #!/usr/bin/env julia
 # # Running Caesar
 #
-# The CLI accepts a user message for Qwen3.5-2B and prints its
-# continuation. The model and tokenizer are reusable from a Julia session.
+# Run `caesar 'Hello!'` to send Qwen a message. The command prints progress
+# as the model loads and reads your prompt. The answer appears a piece at a
+# time as Qwen chooses tokens. Progress goes to standard error, so piping
+# the command’s output sends just the answer to the next program.
 using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
 

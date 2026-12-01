@@ -1,7 +1,7 @@
 using JSON
 
-# Float32 probes from Transformers 5.6.0 with the repository's pinned checkpoint.
-# Compare rankings as well as scores to catch changes in embedding, mixing or cache layout.
+# Transformers 5.6.0 ran the same model and prompts to produce the reference
+# numbers. Check which tokens came first as well as the scores they received.
 @testset "Qwen3.5-2B checkpoint" begin
     m = load_model(ENV["CAESAR_TEST_MODEL"])
     t = Tokenizer(m)
@@ -19,7 +19,7 @@ using JSON
         @test scores[order] ≈ reference["logits"] atol = 0.002 rtol = 0
     end
     state = Caesar.Decoder(m, length(prompt.ids) + 1)
-    # Split across a nontrivial convolution boundary to check state carry.
+    # Read seven tokens, then the rest. The second call needs the first call’s memory.
     Caesar.forward!(m, state, prompt.ids[1:7]; logits = false)
     layers = Int[]
     scores = Caesar.forward!(m, state, prompt.ids[8:end]; on_layer = i -> push!(layers, i))

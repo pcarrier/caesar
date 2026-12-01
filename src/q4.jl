@@ -1,9 +1,14 @@
 # # Keeping weights in four bits
 #
-# On a small machine, rereading weights can take longer than multiplying
-# them. In four-bit mode a group of 32 weights shares one Float16 scale.
-# Each weight becomes an integer from −7 to 7. Two such integers fit in a
-# byte. The decoder equations and its recurrent state still use Float32.
+# To generate each token, Qwen reads its weights again. On a laptop this can
+# take longer than the math. The optional `--q4` setting makes the decoder
+# weights smaller by rounding them. That saves reading time and can change
+# which token wins.
+#
+# Take a group of 32 weights. They share one step size, called the *scale*.
+# If the scale is 0.25, a weight of 0.72 rounds to three steps and reads
+# back as 0.75. Each step count is an integer from −7 to 7. Two counts fit
+# in one byte. The calculations still use 32-bit numbers.
 struct Q4Matrix <: AbstractMatrix{Float32}
     scales::Matrix{Float16}
     codes::Array{UInt8, 3}
@@ -26,6 +31,7 @@ function pack_groups(weights)
     blocks = reshape(Float32.(weights), Q4_GROUP, :, size(weights, 2))
     scales = Float16.(maximum(abs, blocks; dims = 1) ./ 7.0f0)
     divisor = ifelse.(iszero.(scales), 1.0f0, Float32.(scales))
+    # Adding 8 lets us store a negative step count in four unsigned bits.
     levels = UInt8.(8 .+ clamp.(round.(Int, blocks ./ divisor), -7, 7))
     codes = levels[1:Q4_HALF, :, :] .| (levels[(Q4_HALF + 1):end, :, :] .<< 4)
     return dropdims(scales; dims = 1), codes
@@ -33,9 +39,11 @@ end
 
 # ## Multiplying packed weights
 #
-# For a batch, unpack one tile into the shared BLAS scratch space. For one
-# token, accumulate the two half-block dot products directly from the packed
-# bytes, then multiply their sum by the scale just once.
+# When several tokens need the same weights, Caesar unpacks a small block
+# once and uses it for all of them. For a single token it can work directly
+# from the bytes. It reads the two counts in each byte, multiplies each by
+# its matching input, and adds the products. All 32 weights in a group share
+# a scale, so it can multiply the group’s sum by that scale just once.
 function unpack_tile!(tile, w::Q4Matrix, cols)
     blocks = reshape(tile, Q4_GROUP, size(w.scales, 1), :)
     codes = view(w.codes, :, :, cols)
@@ -61,10 +69,13 @@ end
 
 # ## Building a reusable local cache
 #
-# The checkpoint supplies tensor names and dimensions. In sorted name order,
-# write each matrix's scales followed by its codes. Pack bounded column
-# batches so conversion can run on the same laptop as inference. Publish the
-# finished file atomically and map it read-only on subsequent runs.
+# The first run with `--q4` makes a second file containing the smaller
+# weights. Caesar converts a few columns at a time so the whole conversion
+# can fit on a laptop. It writes the scale values and packed bytes for each
+# matrix in a fixed order so it can find them again.
+#
+# Caesar uses a temporary name while it writes. Only a complete file gets
+# the final name, so a second run can safely open and reuse it.
 function pack_decoder!(m, on_progress)
     names = sort([k for (k, w) in m.weights if startswith(k, LM) && ndims(w) == 2])
     shard = realpath(joinpath(m.dir, SHARD))

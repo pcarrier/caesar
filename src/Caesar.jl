@@ -1,27 +1,26 @@
 # # Qwen3.5-2B, explained at 18
 #
-# Suppose you type **“The capital of France is”**. The tokenizer breaks that
-# string into pieces called *tokens*, each with an integer ID. A table turns
-# each ID into a list of numbers. Training shaped those numbers, and the
-# billions of other numbers in the checkpoint, to help predict what comes next.
+# Suppose you type **“The capital of France is”**. How could a program pick
+# the next word? Qwen starts by cutting the text into pieces called *tokens*.
+# Here the five pieces are `"The"`, `" capital"`, `" of"`, `" France"` and
+# `" is"`. The spaces belong to the pieces too.
 #
-# Imagine trying to finish the sentence while reading it left to right. You
-# might remember that it asks for a capital city, then look back to check
-# which country it named. Qwen has two mathematical ways to use earlier words.
-# Most layers update a fixed-size memory as they read. Every fourth layer can
-# compare the current token with individual earlier tokens. Both change the
-# current token’s list of numbers to reflect what came before it.
+# Each piece has a number. For example, `" France"` is token 9338. Qwen
+# uses that number to look up a list of 2,048 numbers called an *embedding*.
+# During training, Qwen guessed the next token in examples. Each time, the
+# training program adjusted its numbers to make the right answer more likely.
+# These learned numbers are the *weights*. A *checkpoint* stores them.
 #
-# The final layer gives every possible next token a score. If the token for
-# “ Paris” has the highest score, greedy decoding appends it. The model reads
-# that token and scores the next one. Repeating this step produces an answer.
-# With an image, a second network first turns small groups of pixels into
-# lists of numbers that the same decoder can read alongside the words.
+# The *decoder* is the part that makes the prediction. It reads from left to
+# right. By the time it reaches `" is"`, its numbers carry clues from the
+# earlier words, including which country the sentence named. It gives every
+# possible next token a score. If `" Paris"` scores highest, the default
+# setting picks it. Now the sentence ends in “Paris”, and the decoder uses
+# that new token to predict what follows. That loop is how Caesar writes.
 #
-# Follow one answer through the functions below. `generate` prepares the
-# prompt, asks the decoder for the next token and turns the result back into
-# text. The [decoder](#src-text-jl) works on one column of numbers per token.
-# The [prompt builder](#src-prompt-jl) handles chat markers and images.
+# Start with `generate` below. To see how the scores are calculated, follow
+# the [decoder](#src-text-jl). To see what Qwen actually receives when you
+# send a chat message or attach a photo, follow the [prompt builder](#src-prompt-jl).
 module Caesar
 
 using BFloat16s, DataStructures, JSON, LinearAlgebra, Mmap, Printf, Random, Unicode
@@ -39,9 +38,14 @@ end
 
 # ## Generating an answer
 #
-# The text entry point hands token IDs and any image embeddings to the same
-# generation loop. A decoder carries the conversation's memory between steps.
-# Each new ID is sent to the caller as soon as it is chosen.
+# There are two versions of `generate`. The first takes a message such as
+# `"Hello!"`. It prepares the input, calls the second version with token IDs,
+# then turns the IDs in the reply back into text.
+#
+# The loop in the second version picks one ID, sends it to `on_token` so the
+# CLI can print it, and feeds it back to the decoder. The decoder remembers
+# what it has already read. The loop stops when Qwen picks an end marker or
+# the reply reaches the requested length.
 
 function generate(m::Model, text::AbstractString; tokenizer = Tokenizer(m), media = [], chat = true, thinking = false, on_progress = Returns(nothing), kwargs...)
     prompt = prepare_prompt(m, tokenizer, text; media, chat, thinking, on_progress)
@@ -78,8 +82,11 @@ end
 
 # ## Reading the prompt
 #
-# Prefill reads the tokens we already know. Work in blocks to bound memory.
-# Every block updates the decoder, and the last one scores the first new token.
+# When you send a question, all its tokens are already known. Caesar can
+# read several at once to build the decoder’s memory. This first read is
+# called *prefill*. A long question is split into blocks to limit how much
+# memory the calculation needs. Once the last block is read, the decoder
+# has the scores for the first token of the answer.
 
 function prefill!(m, decoder, ids, positions, soft, block_size, on_progress)
     scores = nothing
@@ -95,9 +102,14 @@ end
 
 # ## Choosing the next token
 #
-# Greedy decoding chooses the largest score. Sampling draws from the highest
-# scoring candidates after temperature scaling and a cumulative probability
-# cutoff. Stop at either Qwen's end-of-text or end-of-turn marker.
+# At temperature zero, Caesar always takes the token with the highest score.
+# This is called *greedy decoding*. A positive temperature lets it draw a
+# token at random. Lower temperatures favor the highest scores more strongly.
+#
+# Two settings narrow the draw. For example, `top_k = 20` keeps the 20
+# highest-scoring tokens. With `top_p = 0.95`, Caesar goes down that shortlist
+# until the tokens it has kept account for at least 95% of the chance of being
+# picked. It draws from those tokens, giving more likely ones more chances.
 function sample_token(scores, temperature, top_k, top_p, rng)
     temperature == 0 && return argmax(scores) - 1
     k = top_k == 0 ? length(scores) : min(top_k, length(scores))

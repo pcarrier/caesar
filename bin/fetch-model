@@ -1,8 +1,9 @@
 #!/usr/bin/env julia
 # # Verifying cached weights
 #
-# Normal inference downloads missing files on first use. This command also
-# hashes previously downloaded files, or populates a custom checkpoint directory.
+# Caesar downloads the model the first time you use it. Run `fetch-model`
+# when you also want to check every byte of the files already on disk.
+# Give it a directory name to download or check the files there.
 using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
 Pkg.instantiate(; allow_autoprecomp = false)

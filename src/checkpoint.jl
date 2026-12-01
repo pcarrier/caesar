@@ -1,9 +1,13 @@
 # # Getting the checkpoint on first run
 #
-# Pin a revision, byte count and SHA-256 for each required asset. A warm start
-# checks sizes without rereading gigabytes of weights. Explicit verification
-# hashes existing files as well. Only completed downloads become visible to
-# the model loader.
+# The first run needs three files. One describes the model’s layers, one
+# holds the tokenizer’s vocabulary and rules, and the largest holds the
+# learned numbers. Caesar downloads a specific version of each. It checks
+# the size and a fingerprint of the contents (SHA-256) before using a
+# download. An interrupted download can continue where it left off.
+#
+# On later runs Caesar checks the file sizes and uses the local copies.
+# Run `fetch-model` to check their fingerprints again.
 
 const MODEL_ID = "Qwen/Qwen3.5-2B"
 const REVISION = "15852e8c16360a2fea060d615a32b45270f8a8fc"
@@ -51,9 +55,15 @@ end
 
 # ## Mapping the weights
 #
-# Safetensors gives each tensor a byte range, shape and dtype. Reversing the
-# shape lets Julia read the contiguous storage directly. Most tensors are
-# BF16. The recurrent decay and gated normalization also use Float32 tensors.
+# The weights file starts with an index. For each array of numbers (a
+# *tensor*), the index says where its bytes start and end, how to arrange
+# them, and how many bytes each number takes. Most weights use two bytes
+# each (BF16). Some use four (Float32).
+#
+# `Mmap.mmap` lets Julia use those bytes as an array and lets the operating
+# system bring them into memory as needed. Julia and the file list the
+# dimensions in opposite orders, so the loader reverses the dimensions
+# without moving the numbers.
 load_model(; kwargs...) = load_model(fetch_model(); kwargs...)
 
 function load_model(dir::AbstractString; q4 = false, on_progress = Returns(nothing))

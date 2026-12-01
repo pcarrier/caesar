@@ -1,9 +1,14 @@
 #!/usr/bin/env julia
 # # Measuring token throughput
 #
-# Measure one interactive CPU session with the same decoder and greedy choice
-# used by the CLI. The first token comes from prefill. Each decode step then
-# consumes the preceding token and produces one new next-token prediction.
+# How long do you wait for an answer to start, and how fast does it appear
+# after that? This command uses the same generation loop as `caesar`.
+# The first timer runs from the start of generation until the first token
+# is ready. Dividing the prompt length by that time gives prompt tokens per
+# second. The second timer measures how fast the following tokens arrive.
+#
+# One short run warms up Julia before the three timed trials. Loading the
+# weights and turning the prompt into token IDs happen before the timers start.
 using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
 Pkg.instantiate(; allow_autoprecomp = false)

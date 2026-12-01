@@ -1,8 +1,15 @@
 # # The math shared by both networks
 #
-# A linear layer computes `W' * x`. Each column of `W` holds the weights of
-# one output neuron. Each column of `x` holds the features of one token.
-# The same projection serves the text decoder and the vision encoder.
+# Both the text and vision models build new numbers out of the ones they
+# already have. A *linear layer* multiplies each input by a learned weight
+# and adds up the products. With inputs 2 and 3 and weights 4 and 5, one
+# output would be `2 × 4 + 3 × 5 = 23`.
+#
+# A matrix is a table of numbers. In `W' * x`, each column of `W` holds the
+# weights for one output, and each column of `x` holds one token’s inputs.
+# One matrix multiplication does all those weighted sums. The small functions
+# below also let a layer add a fixed offset (`bias`), control how much of a
+# value passes through (`sigmoid`), or rescale a column (`rms`).
 
 weight(m, name) = Float32.(m.weights[name])
 function linear(m, name, x)
@@ -24,9 +31,13 @@ end
 
 # ## Rotary pairs
 #
-# Rotate corresponding channels in the first and second halves of the rotary
-# subspace. A table of angles separates the rotation itself from the choice
-# of text, temporal or spatial coordinates.
+# Think of two numbers as a point on a circle. Turning it a quarter turn
+# moves `(1, 0)` to `(0, 1)`. Qwen pairs up numbers from a query or key and
+# turns each pair by an angle that depends on its position.
+#
+# Why turn them? When a query and a key are compared later, the difference
+# between their turns carries information about the distance between their
+# positions. The sines and cosines below do the turning.
 function rotate!(x, angles)
     half = size(angles, 1)
     c = reshape(cos.(angles), half, 1, :)
@@ -39,13 +50,14 @@ end
 
 # ## Multiplying the weights
 #
-# A prompt has many columns. Convert a tile of weights and let BLAS reuse it
-# across those columns. The scratch space belongs to the current Julia task
-# and is reused by every layer.
+# While reading a prompt, the model applies the same weights to several
+# tokens. Caesar copies a small block of weights into a temporary array and
+# lets Julia’s matrix library, BLAS, use it for all those tokens. The next
+# layer can reuse the space.
 #
-# Generating a token has just one column. Each output then reduces to a dot
-# product. Read BF16 weights directly, widen each value as it is used, and
-# distribute independent output neurons across Julia threads.
+# While writing an answer, there is only one new token. Each output needs
+# just one weighted sum. Julia threads can calculate different outputs at
+# the same time. Each thread reads the stored weights as it needs them.
 const TILE_KEY = gensym(:caesar_tile)
 
 function neuron_dot(weights, j, input)
@@ -83,9 +95,9 @@ end
 
 # ## Reading mapped weights on macOS
 #
-# When a BF16 matrix is larger than the free memory, fetching its pages can
-# dominate the multiplication. Tell macOS which matrix we are about to use.
-# The kernel can decline the hint and page the data in on demand.
+# Some of the weights may still be on disk when a layer needs them. Waiting
+# for them can take longer than doing the math. `read_ahead` tells macOS
+# which block of weights comes next, so it has a chance to start reading early.
 function read_ahead(w)
     if Sys.isapple() && w isa Matrix{BFloat16} && sizeof(w) >= 4096
         try
@@ -99,9 +111,10 @@ end
 
 # ## Native matrix multiplication
 #
-# The CLI and benchmark route BLAS to Apple's Accelerate framework on macOS.
-# Julia uses 64-bit BLAS indices, so select the matching system entry points.
-# Library callers can keep their own BLAS configuration.
+# Apple ships a library called Accelerate for calculations such as matrix
+# multiplication. Caesar’s command-line tools use it on a Mac. The suffix
+# below selects the version that uses the same size of integer as Julia for
+# row and column numbers.
 function native_blas!()
     return if Sys.isapple()
         BLAS.lbt_forward(

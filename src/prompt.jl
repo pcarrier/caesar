@@ -1,15 +1,23 @@
 # # Assembling a chat prompt
 #
-# The checkpoint's single-user template wraps the message with role markers.
-# By default it closes the thinking section before generating the answer.
-# With media, soft tokens sit between vision delimiters and have independent
-# temporal, row and column coordinates.
+# When you type “Hello!”, Qwen also needs to know who said it and whose turn
+# comes next. Caesar adds the chat markers Qwen learned during training. One
+# marks the start of your message, another marks its end, and the next says
+# the assistant is about to speak. By default Caesar also closes the
+# `<think>` section so the reply can begin.
 
 # ## Mixing tokens and coordinates
 #
-# Text advances all three coordinates together. Each visual grid begins at
-# the next text position, and the following text resumes above its largest
-# coordinate. The decoder's causal order still follows the flat token list.
+# A picture has to fit into the same sequence as the words around it. Caesar
+# reserves one place for each group of image patches. The token ID at each
+# of those places says “image here”. The `soft` dictionary holds the actual
+# list of numbers describing that part of the picture.
+#
+# Every place also gets three position numbers for time, row and column.
+# For an ordinary text token at position 5, all three are 5. If a picture
+# starts at 5, its top-left group gets `(5, 5, 5)` and the group to its
+# right gets `(5, 5, 6)`. Text resumes past the largest picture coordinate.
+# The decoder still reads the whole sequence in order.
 function prepare_prompt(m, t, text; media = [], chat = true, thinking = false, on_progress = Returns(nothing))
     ids = Int[]
     coords = NTuple{3, Int}[]
@@ -70,9 +78,15 @@ format_timestamp(t) = @sprintf("%.1f", t)
 
 # ## Reading images and video
 #
-# FFmpeg decodes local files. Resize to multiples of 32 so both patching
-# and spatial merging divide evenly. For video, each pair of sampled frames
-# gets one timestamp and one vision grid. An odd final frame repeats.
+# FFmpeg turns a file into red, green and blue pixel values. Caesar resizes
+# each frame so its width and height are multiples of 32. That way the
+# vision model can cut it into 16-by-16 squares and group neighboring squares
+# in twos along each side.
+#
+# For video, Caesar samples frames along the clip and reads them in pairs.
+# It puts the time halfway between the two frames into the prompt, so Qwen
+# can tell when something happened. If a frame is left over, Caesar pairs
+# it with a copy of itself.
 function frame_size(w, h, min_pixels, max_pixels)
     max(w, h) <= 200min(w, h) || throw(ArgumentError("Image aspect ratio exceeds 200:1"))
     width, height = max.(32, 32 .* round.(Int, (w, h) ./ 32))

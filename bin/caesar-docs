@@ -1,10 +1,10 @@
 #!/usr/bin/env julia
 # # Building this source guide
 #
-# Run `caesar-docs` to rebuild `docs/index.html`. The compiler
-# reads ordinary Julia sources. A top-level `# ` introduces Markdown prose,
-# `# #` opens a chapter, and `# ##` opens a section. Indented comments stay in
-# the code. The generated document works offline and every section has a link.
+# The page you’re reading comes from the Julia files themselves. Run
+# `caesar-docs` to build it. A line starting with `# ` at the left edge
+# becomes ordinary text on the page. Use `# #` for a chapter title and
+# `# ##` for a section title. An indented comment stays beside its code.
 using Markdown, JuliaSyntaxHighlighting
 
 const ROOT = dirname(@__DIR__)
@@ -26,9 +26,10 @@ end
 
 # ## Reading a chapter
 #
-# Group adjacent source lines into either prose or code. A heading ends the
-# current group and supplies a stable fragment for the table of contents.
-# Code and Markdown are rendered separately to preserve literal Julia strings.
+# Read one file from top to bottom. Collect consecutive comment lines into a
+# paragraph and consecutive Julia lines into a code block. A new heading gets
+# its own link so a reader can jump straight to that part of the file. The
+# code block shows exactly what was written, including strings and symbols.
 function chapter(path)
     file = relpath(path, ROOT)
     id = slug(file)
@@ -76,9 +77,11 @@ end
 
 # ## Linking the chapters
 #
-# The module's include order defines the reading order. The runnable commands
-# and this compiler follow the library. Julia supplies Markdown parsing and
-# syntax highlighting, so the resulting file needs no external assets.
+# The `include` lines at the end of `src/Caesar.jl` give the chapters their
+# reading order. The command-line scripts come after them. Put the contents
+# list and the chapters into `docs/layout.html` and save the result as
+# `docs/index.html`. That one file contains everything needed to read the
+# guide offline.
 function build()
     main = joinpath(ROOT, "src", "Caesar.jl")
     included = [joinpath(dirname(main), m[1]) for m in eachmatch(r"(?m)^include\(\"([^\"]+)\"\)", read(main, String))]

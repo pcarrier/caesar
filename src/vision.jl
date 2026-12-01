@@ -1,15 +1,19 @@
 # # From pixels to vision tokens
 #
-# The vision encoder reads two frames at a time. A still image supplies the
-# same frame twice. A patch contains a 16×16 square from each frame in all
-# three color channels. Neighboring patches travel together in 2×2 groups so
-# that their features can later merge into a single language-model token.
+# Qwen reads a picture a little at a time. It cuts the picture into squares
+# called *patches*, each 16 pixels on a side. For video, one patch covers the
+# same square in two frames. For a still photo, Caesar feeds in the photo
+# twice so the same code can read it.
 
 # ## Merging into the language model
 #
-# The tower applies 24 transformer blocks. Normalize each patch, concatenate
-# the four neighbors, and run the merger MLP to obtain one embedding in the
-# language model's 2048-dimensional space.
+# Take a 64-by-64 image as an example. It has 16 patches in a 4-by-4 grid.
+# Each patch starts as a list of pixel values. Over 24 layers, the model
+# updates each patch’s numbers using information from across the picture.
+#
+# At the end, it joins each 2-by-2 group of neighbors into one list of 2,048
+# numbers, the same length as a text token’s embedding. Our example produces
+# four such lists. They fill four places in the decoder’s prompt.
 function image_features(m, frames::AbstractArray{Float32, 4}; on_progress = Returns(nothing))
     c = m.config["vision_config"]
     patch, merge = c["patch_size"], c["spatial_merge_size"]
@@ -40,6 +44,11 @@ end
 image_features(m, rgb::AbstractArray{Float32, 3}; kwargs...) = image_features(m, stack((rgb, rgb)); kwargs...)
 
 # ## Dividing frames into patches
+#
+# The input array is laid out like a picture. The next calculation wants
+# one column per patch. `patches` rearranges the same pixel values into
+# columns and puts the four patches that will later be joined next to each
+# other. A column includes all three colors from both frames.
 
 function patches(frames, patch, merge)
     channels, width, height, time = size(frames)
@@ -51,9 +60,14 @@ end
 
 # ## Locating each patch
 #
-# Stretch the learned square position grid to the image's aspect ratio by
-# bilinear interpolation. Rotary angles separately encode the patch row and
-# column. Both use the same order as the packed patch groups above.
+# A patch’s pixels tell Qwen what it contains. Two more clues tell Qwen
+# where it belongs. First, Qwen learned a square grid of position values.
+# To fit a wide or tall picture, the code finds each patch’s spot on that
+# grid and blends the values of the four surrounding grid points.
+#
+# Second, the row sets some rotation angles and the column sets the rest.
+# The attention calculation below uses these angles when it compares two
+# patches, so their distance across the picture matters too.
 function visual_positions(m, nx, ny, c)
     merge = c["spatial_merge_size"]
     coords = vec(
@@ -86,9 +100,13 @@ end
 
 # ## Looking across the frame
 #
-# Every patch can attend to every other patch in the frame pair. Computing
-# scores for a block of queries at a time bounds the scratch space while
-# preserving the full softmax over keys.
+# A patch containing a wheel may be easier to interpret when another patch
+# contains handlebars. Each patch gets a *query* that it compares with a
+# *key* from every patch. A good match gives the other patch’s information
+# more weight in the result. This is attention applied to a picture.
+#
+# The loop handles up to 128 queries at once to keep the table of scores
+# small. Each query still gets to compare with the entire grid.
 function vision_attention(m, p, x, angles, c)
     heads, n = c["num_heads"], size(x, 2)
     d = size(x, 1) ÷ heads

@@ -1,8 +1,14 @@
 # # From text to token IDs
 #
-# Qwen first normalizes ordinary text to NFC, splits it with the checkpoint's
-# Unicode expression, then applies byte-level BPE to each piece. Every UTF-8
-# byte has a vocabulary entry. IDs stay zero-based in the public API.
+# A tokenizer translates between text and the numbers Qwen uses. The file
+# `tokenizer.json` contains its vocabulary and the rules for building tokens.
+# There is an entry for every possible byte, so even an unfamiliar word has
+# a starting point. Common groups of bytes also have entries of their own.
+#
+# Before splitting ordinary text, Caesar gives equivalent spellings the same
+# form. For example, an `e` followed by a combining accent becomes `é`.
+# This step is called Unicode normalization (NFC). Qwen’s rules then split
+# the text into pieces, and the next function works on each piece in turn.
 struct Tokenizer
     vocab::Dict{String, Int}
     pieces::Dict{Int, Vector{UInt8}}
@@ -41,9 +47,13 @@ Tokenizer(m::Model) = Tokenizer(m.dir)
 
 # ## Merging adjacent pieces
 #
-# Merge the lowest-ranked eligible pair first, breaking ties from the left.
-# After a merge only its two neighbors acquire new candidates. The heap
-# keeps long pieces from requiring repeated full scans.
+# Take the word `cat`. It starts as three pieces, `c`, `a` and `t`. Qwen’s
+# rules give `a` + `t` priority over `c` + `a`, so the first merge leaves
+# `c` and `at`. Those two can merge again. The result is one token, ID 4466.
+# This repeated joining of pairs is called *byte-pair encoding* (BPE).
+#
+# The queue remembers which allowed pair comes first in the rules. After a
+# merge, only the pairs touching the new piece need another look.
 function merge_pieces(t, text)
     ids = [t.byte_ids[Int(b) + 1] for b in codeunits(text)]
     n = length(ids)
@@ -60,6 +70,7 @@ function merge_pieces(t, text)
     while !isempty(queue)
         rank, i, combined = pop!(queue)
         j = next[i]
+        # An earlier merge may have used up one of the pieces in this pair.
         (ids[i] < 0 || j > n) && continue
         get(t.merges, (ids[i], ids[j]), nothing) == (rank, combined) || continue
         ids[i], ids[j], next[i] = combined, -1, next[j]
@@ -72,9 +83,13 @@ end
 
 # ## Crossing token boundaries
 #
-# Match added markers before normalizing ordinary spans. On decoding,
-# concatenate the bytes before interpreting UTF-8, since a character can
-# cross token boundaries. The model's padded vocabulary has some unused IDs.
+# A chat marker such as `<|im_end|>` already has its own ID. `encode` picks
+# out these markers, then applies the usual rules to the text between them.
+#
+# Going back to text takes care because one character can span several tokens.
+# For example, Qwen splits 🚲 into three tokens. The first holds two bytes
+# and the others hold one each. `decode` joins the four bytes before reading
+# them as a character.
 function encode(t::Tokenizer, text::AbstractString)
     ids = Int[]
     function ordinary(span)

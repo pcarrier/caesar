@@ -9,8 +9,8 @@ using Caesar, LinearAlgebra, Random, Test
 end
 
 @testset "A delta head reads its own write" begin
-    # With orthogonal keys, step two can decay the first memory, write an
-    # independent value to the second, then query both.
+    # Use one key for each column of the table. The second step halves what
+    # the first column remembers, writes to the second column, then reads both.
     q = reshape(Float32[1, 0, 1, 1], 2, 1, 2)
     k = reshape(Float32[1, 0, 0, 1], 2, 1, 2)
     v = reshape(Float32[2, 4, 6, 8], 2, 1, 2)
