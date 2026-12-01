@@ -1,0 +1,103 @@
+#!/usr/bin/env julia
+# # Building this source guide
+#
+# Run `caesar-docs` to rebuild `docs/index.html`. The compiler
+# reads ordinary Julia sources. A top-level `# ` introduces Markdown prose,
+# `# #` opens a chapter, and `# ##` opens a section. Indented comments stay in
+# the code. The generated document works offline and every section has a link.
+using Markdown, JuliaSyntaxHighlighting
+
+const ROOT = dirname(@__DIR__)
+escape_html(s) = replace(string(s), '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;")
+slug(s) = strip(replace(lowercase(s), r"[^a-z0-9]+" => "-"), '-')
+
+function highlight_html(code)
+    io = IOBuffer()
+    for (text, annotations) in Base.eachregion(JuliaSyntaxHighlighting.highlight(code))
+        faces = join((a.value for a in annotations if a.label == :face), " ")
+        if isempty(faces)
+            print(io, escape_html(text))
+        else
+            print(io, "<span class=\"", escape_html(faces), "\">", escape_html(text), "</span>")
+        end
+    end
+    return String(take!(io))
+end
+
+# ## Reading a chapter
+#
+# Group adjacent source lines into either prose or code. A heading ends the
+# current group and supplies a stable fragment for the table of contents.
+# Code and Markdown are rendered separately to preserve literal Julia strings.
+function chapter(path)
+    file = relpath(path, ROOT)
+    id = slug(file)
+    lines = readlines(path)
+    title_line = findfirst(startswith("# # "), lines)
+    title = isnothing(title_line) ? file : chop(lines[title_line]; head = 4, tail = 0)
+    toc = Pair{String, String}[]
+    io = IOBuffer()
+    print(
+        io, "<article id=\"$id\"><header><p class=\"path\">", escape_html(file),
+        "</p><h2>", escape_html(title), "</h2></header>"
+    )
+    group = String[]
+    prose = false
+    function render()
+        body = join(group, "\n")
+        empty!(group)
+        isempty(strip(body)) && return
+        return if prose
+            show(io, MIME"text/html"(), Markdown.parse(body))
+        else
+            print(io, "<pre><code>", highlight_html(body), "</code></pre>")
+        end
+    end
+    for (line_number, line) in enumerate(lines)
+        if line_number == title_line || startswith(line, "#!")
+            continue
+        elseif startswith(line, "# ## ")
+            render()
+            label = chop(line; head = 5, tail = 0)
+            target = id * "-" * slug(label)
+            push!(toc, target => label)
+            print(io, "<h3 id=\"$target\"><a href=\"#$target\">", escape_html(label), "</a></h3>")
+        else
+            isprose = startswith(line, "# ") || line == "#"
+            isprose != prose && render()
+            prose = isprose
+            push!(group, prose ? replace(line, r"^# ?" => "") : line)
+        end
+    end
+    render()
+    print(io, "</article>")
+    return (; id, title, toc, html = String(take!(io)))
+end
+
+# ## Linking the chapters
+#
+# The module's include order defines the reading order. The runnable commands
+# and this compiler follow the library. Julia supplies Markdown parsing and
+# syntax highlighting, so the resulting file needs no external assets.
+function build()
+    main = joinpath(ROOT, "src", "Caesar.jl")
+    included = [joinpath(dirname(main), m[1]) for m in eachmatch(r"(?m)^include\(\"([^\"]+)\"\)", read(main, String))]
+    commands = filter(readdir(@__DIR__; join = true)) do path
+        path != (@__FILE__) && open(readline, path) == "#!/usr/bin/env julia"
+    end
+    chapters = chapter.(vcat(main, included, commands, @__FILE__))
+    nav = IOBuffer()
+    for c in chapters
+        print(nav, "<a class=\"chapter\" href=\"#", c.id, "\">", escape_html(c.title), "</a>")
+        for (target, label) in c.toc
+            print(nav, "<a class=\"section\" href=\"#", target, "\">", escape_html(label), "</a>")
+        end
+    end
+    template = read(joinpath(ROOT, "docs", "layout.html"), String)
+    html = replace(
+        template, "{{navigation}}" => String(take!(nav)),
+        "{{chapters}}" => join(c.html for c in chapters)
+    )
+    return write(joinpath(ROOT, "docs", "index.html"), html)
+end
+build()

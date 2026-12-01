@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caesar · Julia source guide</title>
+<style>
+:root{color-scheme:light;--paper:#faf9f6;--ink:#242722;--muted:#596059;--green:#225d47;--line:#d8dad2;--code:#f0f1ec}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,sans-serif}
+a{color:var(--green);text-underline-offset:.2em}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.skip{position:fixed;left:-100vw}.skip:focus{left:1rem;top:1rem;background:var(--paper);z-index:2}
+.page{display:grid;grid-template-columns:17rem minmax(0,58rem);max-width:85rem;margin:auto}
+aside{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line);padding:2.2rem 1.2rem 3rem}
+summary{font-weight:700;color:var(--ink);cursor:pointer;margin-bottom:1rem}
+nav a{display:block;text-decoration:none;line-height:1.4}nav a:hover,h3 a:hover{text-decoration:underline}
+.chapter{font-size:.89rem;font-weight:650;margin:.9rem 0 .25rem}
+.section{font-size:.8rem;padding:.2rem 0 .2rem .8rem;color:var(--muted)}
+main{min-width:0;padding:2.5rem clamp(1rem,4vw,4rem) 5rem}h1,h2,h3{line-height:1.15;text-wrap:balance}
+h1{font:600 clamp(2.5rem,5vw,4rem)/1.05 Georgia,serif;letter-spacing:-.04em;margin:0 0 2rem}
+article{border-top:1px solid var(--line);padding:2.2rem 0 1.6rem;scroll-margin-top:1rem}
+h2{font:500 clamp(1.8rem,3vw,2.5rem)/1.15 Georgia,serif;margin:.35rem 0 1.2rem}
+h3{margin:2rem 0 .6rem;scroll-margin-top:1rem}h3 a{color:inherit;text-decoration:none}
+.path{font: .83rem ui-monospace,monospace;color:var(--green);margin:0}
+p{max-width:70ch}code{font: .88em/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+pre{background:var(--code);padding:1rem 1.15rem;overflow:auto;tab-size:4;border-radius:.3rem;font-size:.93rem}
+.julia_keyword,.julia_macro{color:#78436b}.julia_funcdef,.julia_type{color:#1d575d}
+.julia_number,.julia_symbol{color:#874511}.julia_string,.julia_string_delim{color:#396035}.julia_comment{color:#60665c;font-style:italic}
+@media(max-width:760px){.page{display:block}aside{position:static;height:auto;max-height:35vh;border:0;border-bottom:1px solid var(--line);padding:.8rem 1rem}aside summary{margin:0}main{padding-top:1.4rem}}
+@media print{aside,.skip{display:none}.page{display:block}pre{white-space:pre-wrap}main{padding:0}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to source</a>
+<div class="page">
+<aside><details open><summary>Contents</summary><nav aria-label="Source chapters">{{navigation}}</nav></details></aside>
+<main id="main"><h1>Caesar source guide</h1><p><a href="https://github.com/pcarrier/caesar">Source and quick start on GitHub</a></p>{{chapters}}</main>
+</div>
+</body></html>

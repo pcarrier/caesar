@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+bin/caesar-docs
+site=$(mktemp -d)
+trap 'rm -rf "$site"' EXIT
+cp docs/index.html "$site/"
+xmit caesar.xmit.dev@19 "$site"

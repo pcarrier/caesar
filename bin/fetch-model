@@ -1,0 +1,11 @@
+#!/usr/bin/env julia
+# # Verifying cached weights
+#
+# Normal inference downloads missing files on first use. This command also
+# hashes previously downloaded files, or populates a custom checkpoint directory.
+using Pkg
+Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
+Pkg.instantiate(; allow_autoprecomp = false)
+using Caesar
+length(ARGS) <= 1 || error("Usage: fetch-model [directory]")
+println(Caesar.fetch_model(isempty(ARGS) ? Caesar.default_model_dir() : only(ARGS); verify = true))

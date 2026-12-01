@@ -1,0 +1,59 @@
+#!/usr/bin/env julia
+# # Measuring token throughput
+#
+# Measure one interactive CPU session with the same decoder and greedy choice
+# used by the CLI. The first token comes from prefill. Each decode step then
+# consumes the preceding token and produces one new next-token prediction.
+using Pkg
+Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
+Pkg.instantiate(; allow_autoprecomp = false)
+using Caesar, LinearAlgebra, Printf
+
+function trial(m, ids, n)
+    started = time_ns()
+    first_token = nothing
+    function emitted(id)
+        if isnothing(first_token)
+            first_token = time_ns()
+            @printf(stderr, "Prompt processed in %.3f s. Decoding", (first_token - started) / 1.0e9)
+        else
+            print(stderr, ".")
+        end
+        return flush(stderr)
+    end
+    output = generate(m, ids; max_new_tokens = n + 1, on_token = emitted)
+    finished = time_ns()
+    println(stderr)
+    prompt_end = something(first_token, finished)
+    prompt_time = (prompt_end - started) / 1.0e9
+    decode_time = (finished - prompt_end) / 1.0e9
+    decoded = max(0, length(output) - 1)
+    return (; prompt_time, decode_time, decoded, output)
+end
+
+function main()
+    Caesar.native_blas!()
+    q4 = "--q4" in ARGS
+    args = filter(!=("--q4"), ARGS)
+    m = haskey(ENV, "CAESAR_TEST_MODEL") ? load_model(ENV["CAESAR_TEST_MODEL"]; q4) : load_model(; q4)
+    t = Tokenizer(m)
+    p = prepare_prompt(m, t, "Explain how the seasons change over the course of a year, starting with the tilt of Earth's axis and its orbit around the Sun.")
+    tokens = isempty(args) ? 12 : parse(Int, only(args))
+    tokens > 0 || error("Expected a positive decode length")
+    println("Julia ", VERSION, "; ", first(Sys.cpu_info()).model, "; ", q4 ? "Q4" : "BF16", "; ", Threads.nthreads(), " Julia threads; ", BLAS.get_num_threads(), " BLAS threads")
+    println("Warming up...")
+    flush(stdout)
+    trial(m, p.ids, 2)
+    for i in 1:3
+        GC.gc()
+        r = trial(m, p.ids, tokens)
+        @printf(
+            "Trial %d: prefill %d / %.3f s = %.2f tok/s; decode %d / %.3f s = %.2f tok/s\n",
+            i, length(p.ids), r.prompt_time, length(p.ids) / r.prompt_time, r.decoded, r.decode_time, iszero(r.decoded) ? 0.0 : r.decoded / r.decode_time
+        )
+        i == 1 && println("Continuation: ", repr(decode(t, r.output)))
+        flush(stdout)
+    end
+    return
+end
+main()

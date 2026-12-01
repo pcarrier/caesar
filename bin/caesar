@@ -1,0 +1,105 @@
+#!/usr/bin/env julia
+# # Running Caesar
+#
+# The CLI accepts a user message for Qwen3.5-2B and prints its
+# continuation. The model and tokenizer are reusable from a Julia session.
+using Pkg
+Pkg.activate(joinpath(@__DIR__, ".."); io = devnull)
+
+const USAGE = """
+Usage: caesar [options] [--] PROMPT
+
+  --model DIR          Local Qwen3.5-2B checkpoint
+  --tokens N           Maximum continuation length (default 32)
+  --temperature T      Zero for greedy decoding (default), positive for sampling
+  --image FILE         Prepend an image
+  --q4                 Cache four-bit decoder weights for lower memory use
+  --think              Enable the thinking prefix
+  --raw                Use a raw completion prompt
+  --video FILE         Prepend up to 32 time-stamped frames
+  --help               Show this message
+
+Media options can be repeated and are processed in the order supplied.
+"""
+if ARGS == ["--help"]
+    print(USAGE)
+    exit()
+end
+
+Pkg.instantiate(; allow_autoprecomp = false)
+using Caesar
+
+function main(args)
+    Caesar.native_blas!()
+    args = copy(args)
+    dir = nothing
+    media = Pair{Symbol, String}[]
+    thinking, chat, q4 = false, true, false
+    n, temp = 32, 0.0
+    while !isempty(args) && startswith(first(args), "--")
+        flag = popfirst!(args)
+        flag == "--" && break
+        flag == "--help" && return print(USAGE)
+        if flag == "--q4"
+            q4 = true
+            continue
+        elseif flag == "--think"
+            thinking = true
+            continue
+        elseif flag == "--raw"
+            chat = false
+            continue
+        end
+        flag in ("--model", "--tokens", "--temperature", "--image", "--video") ||
+            throw(ArgumentError("Unknown option $flag"))
+        isempty(args) && throw(ArgumentError("Missing value for $flag"))
+        value = popfirst!(args)
+        if flag == "--model"
+            dir = value
+        elseif flag == "--tokens"
+            n = parse(Int, value)
+        elseif flag == "--temperature"
+            temp = parse(Float64, value)
+        else
+            push!(media, Symbol(flag[3:end]) => value)
+        end
+    end
+    length(args) == 1 || throw(ArgumentError(USAGE))
+    println(stderr, "Loading Qwen3.5-2B…")
+    flush(stderr)
+    last_percent = -1
+    function progress(stage, done, total)
+        percent = 100done ÷ total
+        label = (vision = "Encoding vision", prefill = "Processing prompt", packing = "Preparing four-bit cache")[stage]
+        percent == last_percent && done != 0 && return
+        if stderr isa Base.TTY
+            print(stderr, '\r', label, "… ", percent, "%   ")
+            done == total && println(stderr)
+        elseif done == 0 || percent ÷ 25 > last_percent ÷ 25
+            println(stderr, label, "… ", percent, "%")
+        end
+        flush(stderr)
+        return last_percent = percent
+    end
+    m = isnothing(dir) ? load_model(; q4, on_progress = progress) : load_model(dir; q4, on_progress = progress)
+    tokenizer = Tokenizer(m)
+    bytes = UInt8[]
+    function emit(id)
+        id in tokenizer.special_ids && return
+        haskey(tokenizer.pieces, id) || return
+        append!(bytes, tokenizer.pieces[id])
+        return if isvalid(String, bytes)
+            write(stdout, bytes)
+            flush(stdout)
+            empty!(bytes)
+        end
+    end
+    generate(m, only(args); tokenizer, media, thinking, chat, max_new_tokens = n, temperature = temp, on_token = emit, on_progress = progress)
+    return println(Caesar.decode_bytes(bytes))
+end
+try
+    main(ARGS)
+catch err
+    println(stderr, "caesar: ", sprint(showerror, err))
+    exit(1)
+end
